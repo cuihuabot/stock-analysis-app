@@ -1,26 +1,20 @@
 # -*- coding: utf-8 -*-
 """
 ===================================
-A股自选股智能分析系统 - 主调度程序（更新版支持千问）
+A股自选股智能分析系统 - 主程序
 ===================================
 
-职责：
-1. 协调各模块完成股票分析流程
-2. 实现低并发的线程池调度
-3. 全局异常处理，确保单股失败不影响整体
-4. 提供命令行入口
-
-使用方式：
-    python main.py              # 正常运行
-    python main.py --debug      # 调试模式
-    python main.py --dry-run    # 仅获取数据不分析
-
-交易理念（已融入分析）：
-- 严进策略：不追高，乖离率 > 5% 不买入
-- 趋势交易：只做 MA5>MA10>MA20 多头排列
-- 效率优先：关注筹码集中度好的股票
-- 买点偏好：缩量回踩 MA5/MA10 支撑
+启动方式：
+1. python main_updated.py                           # 前台运行 WebUI
+2. python main_updated.py web                      # 前台运行 WebUI
+3. python main_updated.py analyze 600519           # 分析单只股票
+4. python main_updated.py batch                    # 批量分析自选股
+5. python main_updated.py schedule                 # 启动定时任务
+6. python main_updated.py test                     # 运行测试
+7. python main_updated.py hotspot-analysis         # 执行热点跟踪分析
+8. python main_updated.py a-share-ideas            # 生成A股操作思路
 """
+
 import os
 from src.config import setup_env
 setup_env()
@@ -50,7 +44,10 @@ from src.notification import NotificationService
 from src.core.pipeline import StockAnalysisPipeline
 from src.core.market_review import run_market_review
 from src.search_service import SearchService
-from src.analyzer import get_analyzer  # 使用新的AI适配器
+from src.analyzer import GeminiAnalyzer
+
+# 导入新增的热点跟踪模块
+from hotspot_tracker import HotspotAnalysisEngine
 
 # 配置日志格式
 LOG_FORMAT = '%(asctime)s | %(levelname)-8s | %(name)-20s | %(message)s'
@@ -129,14 +126,16 @@ def parse_arguments() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog='''
 示例:
-  python main.py                    # 正常运行
-  python main.py --debug            # 调试模式
-  python main.py --dry-run          # 仅获取数据，不进行 AI 分析
-  python main.py --stocks 600519,000001  # 指定分析特定股票
-  python main.py --no-notify        # 不发送推送通知
-  python main.py --single-notify    # 启用单股推送模式（每分析完一只立即推送）
-  python main.py --schedule         # 启用定时任务模式
-  python main.py --market-review    # 仅运行大盘复盘
+  python main_updated.py                    # 正常运行
+  python main_updated.py --debug            # 调试模式
+  python main_updated.py --dry-run          # 仅获取数据，不进行 AI 分析
+  python main_updated.py --stocks 600519,000001  # 指定分析特定股票
+  python main_updated.py --no-notify        # 不发送推送通知
+  python main_updated.py --single-notify    # 启用单股推送模式（每分析完一只立即推送）
+  python main_updated.py --schedule         # 启用定时任务模式
+  python main_updated.py --market-review    # 仅运行大盘复盘
+  python main_updated.py --hotspot-analysis # 执行热点跟踪分析
+  python main_updated.py --a-share-ideas    # 生成A股操作思路
         '''
     )
     
@@ -205,6 +204,19 @@ def parse_arguments() -> argparse.Namespace:
         '--webui-only',
         action='store_true',
         help='仅启动 WebUI 服务，不自动执行分析（通过 /analysis API 手动触发）'
+    )
+    
+    # 新增热点分析相关参数
+    parser.add_argument(
+        '--hotspot-analysis',
+        action='store_true',
+        help='执行热点跟踪分析'
+    )
+    
+    parser.add_argument(
+        '--a-share-ideas',
+        action='store_true',
+        help='生成A股操作思路'
     )
     
     return parser.parse_args()
@@ -308,6 +320,75 @@ def run_full_analysis(
         logger.exception(f"分析流程执行失败: {e}")
 
 
+def run_hotspot_analysis(args: argparse.Namespace):
+    """执行热点跟踪分析"""
+    logger.info("开始执行热点跟踪分析...")
+    
+    try:
+        engine = HotspotAnalysisEngine()
+        report = engine.generate_hotspot_analysis_report()
+        
+        # 输出报告摘要
+        logger.info("\n===== 热点跟踪分析报告摘要 =====")
+        logger.info(f"报告生成时间: {report.get('report_time', 'N/A')}")
+        
+        market_condition = report.get('market_condition', {})
+        logger.info(f"A股整体情况: {market_condition.get('a_share_overall', 'N/A')}")
+        logger.info(f"美股整体情况: {market_condition.get('us_stock_overall', 'N/A')}")
+        logger.info(f"市场情绪: {market_condition.get('market_sentiment', 'N/A')}")
+        
+        hotspots = report.get('global_hotspots', [])
+        logger.info(f"全球热点数量: {len(hotspots)}")
+        
+        logger.info("\n前5个热点:")
+        for i, hotspot in enumerate(hotspots[:5]):
+            logger.info(f"{i+1}. {hotspot.get('title', 'N/A')} (热度: {hotspot.get('score', 0)}, 来源: {hotspot.get('source', 'N/A')})")
+        
+        a_share_ideas = report.get('a_share_operation_ideas', [])
+        logger.info(f"\nA股操作思路数量: {len(a_share_ideas)}")
+        
+        logger.info("\n前5个A股操作思路:")
+        for i, idea in enumerate(a_share_ideas[:5]):
+            logger.info(f"{i+1}. {idea.get('operation_type', 'N/A')} {','.join(idea.get('target_stocks', []))}")
+            logger.info(f"   理由: {idea.get('reason', 'N/A')}")
+            logger.info(f"   风险: {idea.get('risk_assessment', 'N/A')}")
+        
+        logger.info(f"\nAI综合分析: {report.get('ai_synthesis', 'N/A')[:200]}...")
+        
+        logger.info("\n热点跟踪分析完成")
+        
+    except Exception as e:
+        logger.error(f"热点跟踪分析失败: {e}")
+        raise
+
+
+def run_a_share_ideas_analysis(args: argparse.Namespace):
+    """生成A股操作思路"""
+    logger.info("开始生成A股操作思路...")
+    
+    try:
+        engine = HotspotAnalysisEngine()
+        report = engine.generate_hotspot_analysis_report()
+        
+        a_share_ideas = report.get('a_share_operation_ideas', [])
+        
+        logger.info(f"\n生成了 {len(a_share_ideas)} 个A股操作思路:")
+        
+        for i, idea in enumerate(a_share_ideas):
+            logger.info(f"\n{i+1}. 操作类型: {idea.get('operation_type', 'N/A')}")
+            logger.info(f"   目标股票: {','.join(idea.get('target_stocks', []))}")
+            logger.info(f"   操作理由: {idea.get('reason', 'N/A')}")
+            logger.info(f"   时机建议: {idea.get('timing', 'N/A')}")
+            logger.info(f"   风险评估: {idea.get('risk_assessment', 'N/A')}")
+            logger.info(f"   执行建议: {idea.get('execution_tips', 'N/A')}")
+        
+        logger.info("\nA股操作思路生成完成")
+        
+    except Exception as e:
+        logger.error(f"A股操作思路生成失败: {e}")
+        raise
+
+
 def start_bot_stream_clients(config: Config) -> None:
     """Start bot stream clients when enabled in config."""
     # 启动钉钉 Stream 客户端
@@ -358,7 +439,7 @@ def main() -> int:
     setup_logging(debug=args.debug, log_dir=config.log_dir)
     
     logger.info("=" * 60)
-    logger.info("A股自选股智能分析系统 启动（更新版-支持千问AI）")
+    logger.info("A股自选股智能分析系统 启动")
     logger.info(f"运行时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     logger.info("=" * 60)
     
@@ -399,7 +480,19 @@ def main() -> int:
         return 0
 
     try:
-        # 模式1: 仅大盘复盘
+        # 模式1: 热点跟踪分析
+        if args.hotspot_analysis:
+            logger.info("模式: 热点跟踪分析")
+            run_hotspot_analysis(args)
+            return 0
+        
+        # 模式2: A股操作思路生成
+        if args.a_share_ideas:
+            logger.info("模式: A股操作思路生成")
+            run_a_share_ideas_analysis(args)
+            return 0
+        
+        # 模式3: 仅大盘复盘
         if args.market_review:
             logger.info("模式: 仅大盘复盘")
             notifier = NotificationService()
@@ -415,13 +508,13 @@ def main() -> int:
                     serpapi_keys=config.serpapi_keys
                 )
             
-            # 使用新的AI适配器
-            analyzer = get_analyzer()  # 使用新的AI适配器，支持千问
-            if not analyzer.is_available():
-                logger.warning("AI 分析器初始化后不可用，请检查 API Key 配置")
-                analyzer = None
+            if config.gemini_api_key or config.openai_api_key:
+                analyzer = GeminiAnalyzer(api_key=config.gemini_api_key)
+                if not analyzer.is_available():
+                    logger.warning("AI 分析器初始化后不可用，请检查 API Key 配置")
+                    analyzer = None
             else:
-                logger.info(f"AI分析器已启用，可用模型: {analyzer.get_available_models()}")
+                logger.warning("未检测到 API Key (Gemini/OpenAI)，将仅使用模板生成报告")
             
             run_market_review(
                 notifier=notifier, 
@@ -431,7 +524,7 @@ def main() -> int:
             )
             return 0
         
-        # 模式2: 定时任务模式
+        # 模式4: 定时任务模式
         if args.schedule or config.schedule_enabled:
             logger.info("模式: 定时任务")
             logger.info(f"每日执行时间: {config.schedule_time}")
@@ -448,7 +541,7 @@ def main() -> int:
             )
             return 0
         
-        # 模式3: 正常单次运行
+        # 模式5: 正常单次运行
         run_full_analysis(config, args, stock_codes)
         
         logger.info("\n程序执行完成")

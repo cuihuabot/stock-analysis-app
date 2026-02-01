@@ -21,6 +21,7 @@ from web.handlers import (
     Response, HtmlResponse, JsonResponse,
     get_page_handler, get_api_handler, get_bot_handler
 )
+from web.hotspot_handlers import get_hotspot_api_handler
 from web.templates import render_error_page
 
 if TYPE_CHECKING:
@@ -297,6 +298,12 @@ def create_default_router() -> Router:
         "更新配置"
     )
     
+    router.register(
+        "/hotspot-analysis", "GET",
+        lambda q: page_handler.handle_hotspot_analysis_page(),
+        "热点跟踪分析页面"
+    )
+    
     # === API 路由 ===
     router.register(
         "/health", "GET",
@@ -320,6 +327,27 @@ def create_default_router() -> Router:
         "/task", "GET",
         lambda q: api_handler.handle_task_status(q),
         "查询任务状态"
+    )
+    
+    # === 热点跟踪 API 路由 ===
+    hotspot_api_handler = get_hotspot_api_handler()
+    
+    router.register(
+        "/api/hotspot-analysis", "GET",
+        lambda q: hotspot_api_handler.handle_hotspot_analysis(q),
+        "热点跟踪综合分析"
+    )
+    
+    router.register(
+        "/api/global-hotspots", "GET",
+        lambda q: hotspot_api_handler.handle_global_hotspots(q),
+        "全球热点信息"
+    )
+    
+    router.register(
+        "/api/a-share-ideas", "GET",
+        lambda q: hotspot_api_handler.handle_a_share_ideas(q),
+        "A股操作思路"
     )
     
     # === Bot Webhook 路由 ===

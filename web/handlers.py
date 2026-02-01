@@ -24,7 +24,7 @@ from datetime import datetime
 from typing import Dict, Any, TYPE_CHECKING
 
 from web.services import get_config_service, get_analysis_service
-from web.templates import render_config_page
+from web.templates import render_config_page, render_hotspot_analysis_page
 from src.enums import ReportType
 
 if TYPE_CHECKING:
@@ -99,6 +99,7 @@ class PageHandler:
     
     def __init__(self):
         self.config_service = get_config_service()
+        self.analysis_service = get_analysis_service()
     
     def handle_index(self) -> Response:
         """处理首页请求 GET /"""
@@ -119,6 +120,28 @@ class PageHandler:
         env_filename = self.config_service.get_env_filename()
         body = render_config_page(normalized, env_filename, message="已保存")
         return HtmlResponse(body)
+    
+    def handle_hotspot_analysis_page(self) -> Response:
+        """
+        处理热点分析页面请求 GET /hotspot-analysis
+        
+        注意：这个页面会触发完整的热点分析，可能耗时较长
+        """
+        try:
+            from hotspot_tracker import HotspotAnalysisEngine
+            engine = HotspotAnalysisEngine()
+            
+            # 生成热点分析报告
+            report = engine.generate_hotspot_analysis_report()
+            
+            # 渲染热点分析页面
+            body = render_hotspot_analysis_page(report)
+            return HtmlResponse(body)
+            
+        except Exception as e:
+            logger.error(f"生成热点分析页面失败: {e}")
+            error_body = render_error_page(500, "服务器内部错误", f"热点分析页面生成失败: {str(e)}")
+            return HtmlResponse(error_body)
 
 
 # ============================================================
